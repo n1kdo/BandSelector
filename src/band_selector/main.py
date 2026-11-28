@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.29'  # 2026-11-11
+__version__ = '0.1.30'  # 2026-11-28
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -51,9 +51,10 @@ import micro_logging as logging
 from ntp import get_ntp_time
 from ringbuf_queue import RingbufQueue
 import timer_manager
-from udp_messages import (calculate_broadcast_address, ReceiveBroadcasts, RADIO_1_ANTENNA_OFFSET,
-                          RADIO_2_ANTENNA_OFFSET, RADIO_NAMES_OFFSET, RADIO_NAMES_SIZE, ANTENNA_NAMES_OFFSET,
-                          ANTENNA_NAMES_SIZE, ANTENNA_BANDS_OFFSET, ANTENNA_BANDS_SIZE, SWITCH_NAME_OFFSET)
+from udp_messages import (calculate_broadcast_address, ReceiveBroadcasts,
+                          NUM_RADIOS, NUM_ANTENNAS,
+                          MSG_PAYLOAD_ANTENNAS_SELECTED, MSG_PAYLOAD_ANTENNA_BANDS, MSG_PAYLOAD_RADIO_NAMES,
+                          MSG_PAYLOAD_ANTENNA_NAMES, MSG_PAYLOAD_LENGTH)
 
 from utils import milliseconds, upython, safe_int, num_bits_set, is_ipv4, is_hostname
 
@@ -115,7 +116,7 @@ _MSG_LCD_LINE0 = const(90)
 _MSG_LCD_LINE1 = const(91)
 _MSG_BAND_CHANGE = const(100)
 _MSG_ANTENNA_RESPONSE = const(202)
-_MSG_UDP_RESPONSE = const(203)
+_MSG_DATAGRAM_RECEIVED = const(203)
 _MSG_UDP_TIMEOUT = const(204)
 
 # http api status for failures
@@ -292,7 +293,6 @@ async def call_select_antenna_api(new_antenna, msg, q):
     asyncio.create_task(call_api(url, msg, q))
 
 
-# noinspection PyUnusedLocal
 @http_server.route(b'/')
 async def slash_callback(http, verb, args, reader, writer, request_headers=None):  # callback for '/'
     http_status = HTTP_STATUS_MOVED_PERMANENTLY
@@ -300,7 +300,6 @@ async def slash_callback(http, verb, args, reader, writer, request_headers=None)
     return bytes_sent, http_status
 
 
-# noinspection PyUnusedLocal
 @http_server.route(b'/api/config')
 async def api_config_callback(http, verb, args, reader, writer, request_headers=None):  # callback for '/api/config'
     global config, switch_host, switch_name, radio_number
@@ -440,7 +439,6 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
     return bytes_sent, http_status
 
 
-# noinspection PyUnusedLocal
 @http_server.route(b'/api/restart')
 async def api_restart_callback(http, verb, args, reader, writer, request_headers=None):
     global keep_running
@@ -623,6 +621,10 @@ async def msg_loop(q):
         network_connected, radio_name, radio_power, receive_broadcasts, \
         switch_connected, switch_timeouts, udp_timeout_timer
 
+    radio_1_antenna = -1
+    radio_2_antenna = -1
+    radio_names = None
+
     while True:
         msg = await q.get()
         t0 = milliseconds()
@@ -776,110 +778,102 @@ async def msg_loop(q):
                                                       (_MSG_ANTENNA_RESPONSE, (0, '')), msgq)
                 else:  # some other HTTP/status code...
                     logging.warning(f'select antenna API call returned status {http_status} {m1}', 'main:msg_loop')
-            elif m0 == _MSG_UDP_RESPONSE:
+            elif m0 == _MSG_DATAGRAM_RECEIVED:
                 # logging.debug(f'udp message {m1}', 'main:msg_loop:_MSG_UDP_RESPONSE')
-                if len(m1) == 21:
-                    msg_switch_name = m1[SWITCH_NAME_OFFSET]
-                    if msg_switch_name == switch_name:  # this is a message for us.
-                        switch_timeouts = 0
-                        if not switch_connected:
-                            logging.info('switch_connected False to True transition',
-                                         'main:msg_loop:_MSG_UDP_RESPONSE')
-                        switch_connected = True
+                if len(m1) == MSG_PAYLOAD_LENGTH:
+                    switch_timeouts = 0
+                    if not switch_connected:
+                        logging.info('switch_connected False to True transition',
+                                     'main:msg_loop:_MSG_UDP_RESPONSE')
+                    switch_connected = True
 
-                        # reset switch message timer.
-                        if udp_timeout_timer >= 0:
-                            timer_mgr.reset_timer(udp_timeout_timer)
-                        radio_1_antenna = safe_int(m1[RADIO_1_ANTENNA_OFFSET])
-                        radio_2_antenna = safe_int(m1[RADIO_2_ANTENNA_OFFSET])
-                        radio_names = [m1[x + RADIO_NAMES_OFFSET] for x in range(RADIO_NAMES_SIZE)]
-                        antenna_names = [m1[x + ANTENNA_NAMES_OFFSET] for x in range(ANTENNA_NAMES_SIZE)]
-                        antenna_bands = [m1[x + ANTENNA_BANDS_OFFSET] for x in range(ANTENNA_BANDS_SIZE)]
-                        # if logging.should_log(logging.DEBUG):
-                        #    logging.debug(f'radio_1_antenna: {radio_1_antenna} radio_2_antenna:{radio_2_antenna}' 'main:msg_loop:_MSG_UDP_RESPONSE')
-                        #    logging.debug(f'radio_names: {radio_names}' 'main:msg_loop:_MSG_UDP_RESPONSE')
-                        #    logging.debug(f'antenna_names: {antenna_names}', 'main:msg_loop:_MSG_UDP_RESPONSE')
-                        #    logging.debug(f'antenna_bands: {antenna_bands}', 'main:msg_loop:_MSG_UDP_RESPONSE')
-
-                        if radio_number == 1 or radio_number == 2:
-                            radio_name = radio_names[radio_number - 1]
-                        else:
-                            radio_name = b'unknown radio %i' % radio_number
-                        current_antenna = -1
-                        if radio_number == 1:
-                            current_antenna = radio_1_antenna
-                        elif radio_number == 2:
-                            current_antenna = radio_2_antenna
-                        if current_antenna == 0:
-                            current_antenna_name = b'Antenna DISCONNECTED'
-                        elif 1 <= current_antenna <= 8:
-                            current_antenna_name = antenna_names[current_antenna - 1]
-                        else:
-                            current_antenna_name = b'unknown antenna %i' % current_antenna
-                        if len(band_antennae) > 1:
-                            display_antenna_name = b'%s + %i' % (current_antenna_name, len(band_antennae) - 1)
-                        else:
-                            display_antenna_name = current_antenna_name
-
-                        await update_ui_page(_RADIO_DATA_PAGE, None, display_antenna_name)
-
-                        if not radio_power:
-                            errmsg = b'%s No Power' % radio_name
-                            if logging.should_log(logging.DEBUG):  # doesn't matter
-                                logging.debug(errmsg, 'main:msg_loop:NoPower')
-                            await update_ui_page(_RADIO_DATA_PAGE, errmsg, None)
-                            set_inhibit(1)
-                        else:
-                            if current_band_number < 1 or current_band_number > 13:
-                                # this does not look like a valid band choice, read the band data again.
-                                band_detector.invalidate()
-                            else:
-                                await update_ui_page(_RADIO_DATA_PAGE, b'%s %s' % (radio_name, BANDS[current_band_number]),
-                                                     None)
-                                if current_antenna < 1 or current_antenna > len(antenna_bands):
-                                    # antenna index out of range -- corrupt datagram? keep TX inhibited.
-                                    logging.warning(f'invalid antenna index {current_antenna} in udp response',
-                                                    'main:msg_loop:_MSG_UDP_RESPONSE')
-                                    set_inhibit(1)
-                                else:
-                                    antenna_mask = antenna_bands[current_antenna - 1]
-                                    if antenna_mask < 0 or antenna_mask > 0x1FFF:
-                                        # band mask out of range -- corrupt datagram? keep TX inhibited.
-                                        logging.warning(f'invalid antenna band mask {antenna_mask} in udp response',
-                                                        'main:msg_loop:_MSG_UDP_RESPONSE')
-                                        set_inhibit(1)
-                                    elif (MASKS[current_band_number] & antenna_mask) or \
-                                            current_antenna == requested_antenna:
-                                        # the switch reports the antenna we asked for -- confirmation
-                                        # that the request was received and applied.
-                                        set_inhibit(0)
-                                        if len(band_antennae) > 1:
-                                            # display_antenna_name = f'{current_antenna_name} + {len(band_antennae) - 1}'
-                                            display_antenna_name = b'%s + %i' % (current_antenna_name,
-                                                                                 len(band_antennae) - 1)
-                                        else:
-                                            display_antenna_name = current_antenna_name
-                                        await update_ui_page(_RADIO_DATA_PAGE, None, display_antenna_name)
-                                    else:
-                                        set_inhibit(1)
-                                        # try to get the right band...
-                                        await new_band(current_band_number)
-
-                    else:
-                        logging.warning(f'unexpected msg_switch_name {msg_switch_name}, want switch_name {switch_name}',
-                                        'main:msg_loop:_MSG_UDP_RESPONSE')
-                elif len(m1) == 0:  # unchanged UDP message, just reset the timer.
                     # reset switch message timer.
                     if udp_timeout_timer >= 0:
                         timer_mgr.reset_timer(udp_timeout_timer)
-                    if not switch_connected:
-                        switch_timeouts = 0
-                        switch_connected = True
-                        if logging.should_log(logging.DEBUG):
-                            logging.debug('switch_connected False to True',
-                                          'main:msg_loop:_MSG_UDP_RESPONSE:')
+
+                    if len(m1[MSG_PAYLOAD_ANTENNAS_SELECTED]) == NUM_RADIOS:
+                        payload_antennas_selected = m1[MSG_PAYLOAD_ANTENNAS_SELECTED]
+                        radio_1_antenna = payload_antennas_selected[0]
+                        radio_2_antenna = payload_antennas_selected[1]
+
+                    if len(m1[MSG_PAYLOAD_RADIO_NAMES]) == NUM_RADIOS:
+                        radio_names = m1[MSG_PAYLOAD_RADIO_NAMES]
+                    if len(m1[MSG_PAYLOAD_ANTENNA_NAMES]) == NUM_ANTENNAS:
+                        antenna_names = m1[MSG_PAYLOAD_ANTENNA_NAMES]
+                    if len(m1[MSG_PAYLOAD_ANTENNA_BANDS]) == NUM_ANTENNAS:
+                        antenna_bands = m1[MSG_PAYLOAD_ANTENNA_BANDS]
+
+                    # if logging.should_log(logging.DEBUG):
+                    #    logging.debug(f'radio_1_antenna: {radio_1_antenna} radio_2_antenna:{radio_2_antenna}' 'main:msg_loop:_MSG_UDP_RESPONSE')
+                    #    logging.debug(f'radio_names: {radio_names}' 'main:msg_loop:_MSG_UDP_RESPONSE')
+                    #    logging.debug(f'antenna_names: {antenna_names}', 'main:msg_loop:_MSG_UDP_RESPONSE')
+                    #    logging.debug(f'antenna_bands: {antenna_bands}', 'main:msg_loop:_MSG_UDP_RESPONSE')
+
+                    if (radio_number == 1 or radio_number == 2) and radio_names is not None:
+                        radio_name = radio_names[radio_number - 1]
+                    else:
+                        radio_name = b'unknown radio %i' % radio_number
+                    current_antenna = -1
+                    if radio_number == 1:
+                        current_antenna = radio_1_antenna
+                    elif radio_number == 2:
+                        current_antenna = radio_2_antenna
+                    if current_antenna == 0:
+                        current_antenna_name = b'Antenna DISCONNECTED'
+                    elif 1 <= current_antenna <= 8:
+                        current_antenna_name = antenna_names[current_antenna - 1]
+                    else:
+                        current_antenna_name = b'unknown antenna %i' % current_antenna
+                    if len(band_antennae) > 1:
+                        display_antenna_name = b'%s + %i' % (current_antenna_name, len(band_antennae) - 1)
+                    else:
+                        display_antenna_name = current_antenna_name
+
+                    await update_ui_page(_RADIO_DATA_PAGE, None, display_antenna_name)
+
+                    if not radio_power:
+                        errmsg = b'%s No Power' % radio_name
+                        if logging.should_log(logging.DEBUG):  # doesn't matter
+                            logging.debug(errmsg, 'main:msg_loop:NoPower')
+                        await update_ui_page(_RADIO_DATA_PAGE, errmsg, None)
+                        set_inhibit(1)
+                    else:
+                        if current_band_number < 1 or current_band_number > 13:
+                            # this does not look like a valid band choice, read the band data again.
+                            band_detector.invalidate()
+                        else:
+                            await update_ui_page(_RADIO_DATA_PAGE, b'%s %s' % (radio_name, BANDS[current_band_number]),
+                                                 None)
+                            if current_antenna < 1 or current_antenna > len(antenna_bands):
+                                # antenna index out of range -- corrupt datagram? keep TX inhibited.
+                                logging.warning(f'invalid antenna index {current_antenna} in udp response',
+                                                'main:msg_loop:_MSG_UDP_RESPONSE')
+                                set_inhibit(1)
+                            else:
+                                antenna_mask = antenna_bands[current_antenna - 1]
+                                if antenna_mask < 0 or antenna_mask > 0x1FFF:
+                                    # band mask out of range -- corrupt datagram? keep TX inhibited.
+                                    logging.warning(f'invalid antenna band mask {antenna_mask} in udp response',
+                                                    'main:msg_loop:_MSG_UDP_RESPONSE')
+                                    set_inhibit(1)
+                                elif (MASKS[current_band_number] & antenna_mask) or \
+                                        current_antenna == requested_antenna:
+                                    # the switch reports the antenna we asked for -- confirmation
+                                    # that the request was received and applied.
+                                    set_inhibit(0)
+                                    if len(band_antennae) > 1:
+                                        # display_antenna_name = f'{current_antenna_name} + {len(band_antennae) - 1}'
+                                        display_antenna_name = b'%s + %i' % (current_antenna_name,
+                                                                             len(band_antennae) - 1)
+                                    else:
+                                        display_antenna_name = current_antenna_name
+                                    await update_ui_page(_RADIO_DATA_PAGE, None, display_antenna_name)
+                                else:
+                                    set_inhibit(1)
+                                    # try to get the right band...
+                                    await new_band(current_band_number)
                 else:
-                    logging.error(f'udp message is wrong length: {len(m1)}, expected 21.',
+                    logging.error(f'udp message is wrong length: {len(m1)}, expected {MSG_PAYLOAD_LENGTH}.',
                                   'main:msg_loop:_MSG_UDP_RESPONSE')
             elif m0 == _MSG_UDP_TIMEOUT:
                 switch_timeouts += 1
@@ -991,7 +985,7 @@ async def main():
                     receive_broadcasts = ReceiveBroadcasts(receive_ip=broadcast_address,
                                                            receive_port=65073,
                                                            message_queue=msgq,
-                                                           message_id=_MSG_UDP_RESPONSE,
+                                                           message_id=_MSG_DATAGRAM_RECEIVED,
                                                            switch_name=switch_name)
                     if not receive_broadcasts.run:
                         # bind failed inside __init__; drop the object so the next
