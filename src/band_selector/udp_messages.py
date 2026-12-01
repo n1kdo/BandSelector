@@ -19,11 +19,12 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
 """
-__version__ = '0.1.2'  # 2026-11-28
+__version__ = '0.1.3'  # 2026-12-01
 
 import asyncio
 import micro_logging as logging
 from utils import upython
+import select
 import socket
 from struct import calcsize, pack_into
 from ringbuf_queue import RingbufQueue
@@ -240,7 +241,7 @@ class ReceiveBroadcasts:
         try:
             sockaddr = socket.getaddrinfo(receive_ip, receive_port)[0][-1]
             self.receive_socket.bind(sockaddr)
-            self.receive_socket.settimeout(0.001)
+            self.receive_socket.settimeout(0)
             logging.info('Listening on %s:%s' % (receive_ip, receive_port), 'udp_messages:ReceiveBroadcasts.init')
             logging.info('Listening for status broadcasts', 'udp_messages:ReceiveBroadcasts.init')
         except Exception as exc:
@@ -267,54 +268,58 @@ class ReceiveBroadcasts:
 
     async def wait_for_datagram(self):
         while self.run:
-            try:
-                bytes_in = self.receive_socket.readinto(self.buf)
-                if bytes_in != STATUS_BROADCAST_SIZE:
-                    if logging.should_log(logging.WARNING):
-                        logging.warning('received %d but expected %d bytes.' % (bytes_in, STATUS_BROADCAST_SIZE),
-                                        'udp_messages:ReceiveBroadcasts:wait_for_datagram')
-                else:
-                    # if logging.should_log(logging.DEBUG):
-                    #    logging.debug(f'udp_data "{self.buf}"', 'udp_messages:ReceiveBroadcasts:wait_for_datagram')
-
-                    # new approach
-
-                    # ALWAYS extract the switch name because if that does not match, there is no point in parsing the rest of the message
-                    switch_name = _extract_bytes(self.buf, BCAST_SWITCH_NAME_OFFSET, SWITCH_NAME_LENGTH)
-
-                    if switch_name == self._switch_name:
-                        payload = [[],[],[],[]]
-
-                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNAS_SELECTED_OFFSET, 2):
-                            antennas_selected = [self.buf[0], self.buf[1]]
-                            payload[MSG_PAYLOAD_ANTENNAS_SELECTED] = antennas_selected
-
-                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_RADIO_NAMES_OFFSET, 2 * RADIO_NAMES_LENGTH):
-                            radio_names = _extract_list(self.buf, BCAST_RADIO_NAMES_OFFSET, RADIO_NAMES_LENGTH, NUM_RADIOS)
-                            payload[MSG_PAYLOAD_RADIO_NAMES] = radio_names
-
-                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNA_NAMES_OFFSET, NUM_ANTENNAS * ANTENNA_NAMES_LENGTH):
-                            antenna_names = _extract_list(self.buf, BCAST_ANTENNA_NAMES_OFFSET, ANTENNA_NAMES_LENGTH, NUM_ANTENNAS)
-                            payload[MSG_PAYLOAD_ANTENNA_NAMES] = antenna_names
-
-                        if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNA_BANDS_OFFSET, NUM_ANTENNAS * ANTENNA_BANDS_LENGTH):
-                            antenna_bands = _extract_list_uints(self.buf, BCAST_ANTENNA_BANDS_OFFSET, NUM_ANTENNAS)
-                            payload[MSG_PAYLOAD_ANTENNA_BANDS] = antenna_bands
-                        msg = (self.msgid, payload)
-                        await self.msgq.put(msg)
-                        self.last_buf[:STATUS_BROADCAST_SIZE] = self.buf
-                    else:
-                        if logging.should_log(logging.DEBUG):
-                            logging.debug(f'unexpected msg_switch_name {switch_name}, want switch_name {self._switch_name}',
+            ready, _, _ = select.select([self.receive_socket], [], [], 0)
+            if ready:
+                try:
+                    bytes_in = self.receive_socket.readinto(self.buf)
+                    if bytes_in != STATUS_BROADCAST_SIZE:
+                        if logging.should_log(logging.WARNING):
+                            logging.warning('received %d but expected %d bytes.' % (bytes_in, STATUS_BROADCAST_SIZE),
                                             'udp_messages:ReceiveBroadcasts:wait_for_datagram')
+                    else:
+                        # ALWAYS extract the switch name because if that does not match, there is no point in parsing the rest of the message
+                        switch_name = _extract_bytes(self.buf, BCAST_SWITCH_NAME_OFFSET, SWITCH_NAME_LENGTH)
 
-            except OSError:
-                # this is a timeout exception, no data was received, this is not abnormal.
-                pass
-            except Exception as exc:
-                logging.exception('problem receiving datagram',
-                                  'udp_messages:ReceiveBroadcasts:wait_for_datagram', exc_info=exc)
-            await asyncio.sleep(0.1)
+                        if switch_name == self._switch_name:
+                            payload = [[],[],[],[]]
+                            changed = False
+
+                            if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNAS_SELECTED_OFFSET, 2):
+                                antennas_selected = [self.buf[0], self.buf[1]]
+                                payload[MSG_PAYLOAD_ANTENNAS_SELECTED] = antennas_selected
+                                changed = True
+
+                            if not _compare_byte_range(self.buf, self.last_buf, BCAST_RADIO_NAMES_OFFSET, 2 * RADIO_NAMES_LENGTH):
+                                radio_names = _extract_list(self.buf, BCAST_RADIO_NAMES_OFFSET, RADIO_NAMES_LENGTH, NUM_RADIOS)
+                                payload[MSG_PAYLOAD_RADIO_NAMES] = radio_names
+                                changed = True
+
+                            if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNA_NAMES_OFFSET, NUM_ANTENNAS * ANTENNA_NAMES_LENGTH):
+                                antenna_names = _extract_list(self.buf, BCAST_ANTENNA_NAMES_OFFSET, ANTENNA_NAMES_LENGTH, NUM_ANTENNAS)
+                                payload[MSG_PAYLOAD_ANTENNA_NAMES] = antenna_names
+                                changed = True
+
+                            if not _compare_byte_range(self.buf, self.last_buf, BCAST_ANTENNA_BANDS_OFFSET, NUM_ANTENNAS * ANTENNA_BANDS_LENGTH):
+                                antenna_bands = _extract_list_uints(self.buf, BCAST_ANTENNA_BANDS_OFFSET, NUM_ANTENNAS)
+                                payload[MSG_PAYLOAD_ANTENNA_BANDS] = antenna_bands
+                                changed = True
+
+                            if changed:
+                                msg = (self.msgid, payload)
+                                await self.msgq.put(msg)
+                                self.last_buf[:STATUS_BROADCAST_SIZE] = self.buf
+                            else:
+                                # alive heartbeat, no content change
+                                await self.msgq.put((self.msgid, None))
+                        else:
+                            if logging.should_log(logging.DEBUG):
+                                logging.debug(f'unexpected msg_switch_name {switch_name}, want switch_name {self._switch_name}',
+                                                'udp_messages:ReceiveBroadcasts:wait_for_datagram')
+                except Exception as exc:
+                    logging.exception('problem receiving datagram',
+                                      'udp_messages:ReceiveBroadcasts:wait_for_datagram', exc_info=exc)
+            else:
+                await asyncio.sleep(0.1)
 
 
     def stop(self):
