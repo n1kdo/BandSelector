@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.31'  # 2026-12-01
+__version__ = '0.1.32'  # 2026-12-01
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -252,7 +252,6 @@ async def api_response(resp, msg, q):
 async def call_api(url, msg, q):
     if logging.should_log(logging.DEBUG):
         logging.debug(f'calling api {url}', 'main:call_api')
-    gc.collect()
     if upython and logging.should_log(logging.DEBUG):
         free = gc.mem_free()
         alloc = gc.mem_alloc()
@@ -954,6 +953,7 @@ async def main():
         web_port = DEFAULT_WEB_PORT
 
     if upython:
+        gc.threshold(2048)
         picow_network = PicowNetwork(config, DEFAULT_SSID, DEFAULT_SECRET, net_msg_func,
                                      access_point_mode=ap_mode, long_messages=True)
         _msg_loop_task = asyncio.create_task(msg_loop(msgq))
@@ -976,7 +976,6 @@ async def main():
     while keep_running:
         await sleep_ms(100)  # asyncio.sleep(1.0)
         if ten_count == 0 and logging.should_log(logging.DEBUG):
-            gc.collect()
             free = gc.mem_free()
             alloc = gc.mem_alloc()
             logging.debug(f'Memory: {alloc} allocated, {free} free ({free / (free + alloc) * 100:6.2f}% free)')
