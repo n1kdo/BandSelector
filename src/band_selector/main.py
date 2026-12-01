@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.30'  # 2026-11-28
+__version__ = '0.1.31'  # 2026-12-01
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -780,7 +780,16 @@ async def msg_loop(q):
                     logging.warning(f'select antenna API call returned status {http_status} {m1}', 'main:msg_loop')
             elif m0 == _MSG_DATAGRAM_RECEIVED:
                 # logging.debug(f'udp message {m1}', 'main:msg_loop:_MSG_UDP_RESPONSE')
-                if len(m1) == MSG_PAYLOAD_LENGTH:
+                if m1 is None:
+                    # alive heartbeat, nothing changed
+                    switch_timeouts = 0
+                    if not switch_connected:
+                        logging.info('switch_connected False to True transition',
+                                     'main:msg_loop:_MSG_UDP_RESPONSE')
+                    switch_connected = True
+                    if udp_timeout_timer >= 0:
+                        timer_mgr.reset_timer(udp_timeout_timer)
+                elif len(m1) == MSG_PAYLOAD_LENGTH:
                     switch_timeouts = 0
                     if not switch_connected:
                         logging.info('switch_connected False to True transition',
