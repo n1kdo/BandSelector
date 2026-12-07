@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2026 J. B. Otterson N1KDO.'
-__version__ = '0.0.1'  # 2026-01-01
+__version__ = '0.0.2'  # 2026-12-07
 
 #
 # Copyright 2026 J. B. Otterson N1KDO.
@@ -51,7 +51,7 @@ class ConfigData(CachedConfigData):
             'radio_number': 1,
             'SSID': 'your_network_ssid',
             'secret': 'your_network_password',
-            'switch_ip': '192.168.1.166',
+            'switch_ip': 'ant-switch.local',
             'switch_name': 'ant-switch',
             'web_port': 80,
         }

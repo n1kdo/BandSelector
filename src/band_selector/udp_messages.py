@@ -238,6 +238,8 @@ class ReceiveBroadcasts:
         self.last_buf = bytearray(STATUS_BROADCAST_SIZE)
 
         self.run = True
+        self.invalidate()
+
         try:
             sockaddr = socket.getaddrinfo(receive_ip, receive_port)[0][-1]
             self.receive_socket.bind(sockaddr)
@@ -257,6 +259,7 @@ class ReceiveBroadcasts:
         invalidate the cached last message.
         """
         self.last_buf[:STATUS_BROADCAST_SIZE] = b'\0' * STATUS_BROADCAST_SIZE
+        self.last_buf[0] = 15  # force impossible value.
 
     def set_switch_name(self, name: bytes):
         """

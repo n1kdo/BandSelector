@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.33'  # 2026-12-07
+__version__ = '0.1.35'  # 2026-12-07
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -56,7 +56,7 @@ from udp_messages import (calculate_broadcast_address, ReceiveBroadcasts,
                           MSG_PAYLOAD_ANTENNAS_SELECTED, MSG_PAYLOAD_ANTENNA_BANDS, MSG_PAYLOAD_RADIO_NAMES,
                           MSG_PAYLOAD_ANTENNA_NAMES, MSG_PAYLOAD_LENGTH)
 
-from utils import milliseconds, upython, safe_int, num_bits_set, is_ipv4, is_hostname
+from utils import milliseconds, upython, safe_int, safe_bool, num_bits_set, is_ipv4, is_hostname
 
 if upython:
     import machine
@@ -143,8 +143,8 @@ msgq = RingbufQueue(32)
 
 # other I/O setup
 onboard = machine.Pin('LED', machine.Pin.OUT, value=1)  # turn on right away
-red_led = machine.Pin(0, machine.Pin.OUT, value=0)  # Red LED on GPIO0 / pin 1
-blinky = machine.Pin(14, machine.Pin.OUT, value=0)  # diagnostic LED on GPIO14 / pin 19
+inhibit_led = machine.Pin(0, machine.Pin.OUT, value=0)  # Red "inhibit" LED on GPIO0 / pin 1
+diag_led = machine.Pin(14, machine.Pin.OUT, value=0)  # diagnostic LED on GPIO14 / pin 19
 
 # push buttons on display board on GPIO10-13
 sw1 = machine.Pin(13, machine.Pin.IN, machine.Pin.PULL_UP)  # mode button input on GPIO13 / pin 17
@@ -160,7 +160,7 @@ Button(sw4, msgq, (_MSG_BTN_4, 0), (_MSG_BTN_4, 1))  # SW 4
 # LCD display on display board on GPIO pins
 # RW is hardwired to GPIO7,
 machine.Pin(7, machine.Pin.OUT, value=0)  # this is the RW pin, hold it low.
-light = machine.Pin(9, machine.Pin.OUT, value=1)  # GPIO9/pin 12, this is the backlight, so I can blink it.
+back_light = machine.Pin(9, machine.Pin.OUT, value=1)  # GPIO9/pin 12, this is the backlight, so I can blink it.
 lcd = LCD((8, 6, 5, 4, 3, 2), cols=20)
 
 # radio interface on GPIO15-22
@@ -351,8 +351,14 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
                 problems.append('hostname')
         dhcp_arg = args.get('dhcp')
         if dhcp_arg is not None:
-            dhcp = bool(safe_int(dhcp_arg, 0))
-            config['dhcp'] = dhcp
+            dhcp = safe_bool(dhcp_arg)
+            if dhcp is None:
+                # uninterpretable value; do NOT silently coerce to False (that
+                # would flip the device to static IP without the operator's intent).
+                errors = True
+                problems.append('dhcp')
+            else:
+                config['dhcp'] = dhcp
         if not config.get('dhcp', True):
             ip_address = args.get('ip_address')
             if ip_address is not None:
@@ -386,16 +392,18 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
                 else:
                     errors = True
                     problems.append('dns_server')
+        # switch_ip is the IP address or hostname of the switch, used to make API calls to the switch
         switch_ip = args.get('switch_ip')
         if switch_ip is not None:
             switch_ip = switch_ip.strip()
-            # the switch may be addressed by hostname (default 'localhost') or IP.
+            # the switch may be addressed by hostname (default 'ant-switch.local') or IP.
             if is_hostname(switch_ip):
                 switch_host = switch_ip.encode()
                 config['switch_ip'] = switch_ip
             else:
                 errors = True
                 problems.append('switch_ip')
+        # switch_name is the name of the switch, used to identify the UDP messages from the switch
         switch_name_arg = args.get('switch_name')
         if switch_name_arg is not None:
             switch_name_arg = switch_name_arg.strip()
@@ -409,8 +417,12 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
                 problems.append('switch_name')
         cfg_auto_on = args.get('auto_on')
         if cfg_auto_on is not None:
-            auto_on = bool(safe_int(cfg_auto_on, 0))
-            config['auto_on'] = auto_on
+            auto_on = safe_bool(cfg_auto_on)
+            if auto_on is None:
+                errors = True
+                problems.append('auto_on')
+            else:
+                config['auto_on'] = auto_on
         cfg_radio_number = args.get('radio_number')
         if cfg_radio_number is not None:
             cfg_radio_number = safe_int(cfg_radio_number, -1)
@@ -430,7 +442,7 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
             http_status = HTTP_STATUS_BAD_REQUEST
             bytes_sent = await http.send_simple_response(writer, http_status, http.CT_TEXT_TEXT, response)
     else:
-        response = b'GET or PUT only.'
+        response = b'GET or POST only.'
         http_status = HTTP_STATUS_BAD_REQUEST
         bytes_sent = await http.send_simple_response(writer, http_status, http.CT_TEXT_TEXT, response)
     return bytes_sent, http_status
@@ -526,7 +538,7 @@ def find_band_antennae(new_band_number: int):
 
 def set_inhibit(inhibit):
     inhibit_pin.value(inhibit)
-    red_led.value(inhibit)
+    inhibit_led.value(inhibit)
 
 
 async def power_on():
@@ -676,13 +688,17 @@ async def msg_loop(q):
                     network_connected = False
                     if receive_broadcasts is not None:
                         receive_broadcasts.stop()
-                    receive_broadcasts = None
+                        receive_broadcasts = None
                     if broadcast_receiver_task is not None:
                         broadcast_receiver_task.cancel()
                         broadcast_receiver_task = None
                     if udp_timeout_timer >= 0:
                         timer_mgr.cancel_timer(udp_timeout_timer)
                         udp_timeout_timer = -1
+                    set_inhibit(1)
+                    switch_connected = False
+                    switch_timeouts = 0
+
             elif m0 == _MSG_LCD_LINE0:  # LCD line 1
                 lcd[0] = m1
                 if logging.should_log(logging.INFO):
@@ -871,13 +887,7 @@ async def msg_loop(q):
                                     # the switch reports the antenna we asked for -- confirmation
                                     # that the request was received and applied.
                                     set_inhibit(0)
-                                    if len(band_antennae) > 1:
-                                        # display_antenna_name = f'{current_antenna_name} + {len(band_antennae) - 1}'
-                                        display_antenna_name = b'%s + %i' % (current_antenna_name,
-                                                                             len(band_antennae) - 1)
-                                    else:
-                                        display_antenna_name = current_antenna_name
-                                    await update_ui_page(_RADIO_DATA_PAGE, None, display_antenna_name)
+                                    # the antenna name line was already refreshed above with this same value
                                 else:
                                     set_inhibit(1)
                                     # try to get the right band...
@@ -889,10 +899,9 @@ async def msg_loop(q):
                 switch_timeouts += 1
                 if logging.should_log(logging.DEBUG):
                     logging.debug(f'switch timeouts={switch_timeouts}', 'main:msg_loop:_MSG_UDP_TIMEOUT')
-                if switch_timeouts == 1:
-                    if switch_connected:
-                        logging.warning('switch_connected True to False transition',
-                                        'main:msg_loop:_MSG_UDP_TIMEOUT:')
+                if switch_timeouts > 0 and switch_connected:
+                    logging.warning('switch_connected True to False transition',
+                                    'main:msg_loop:_MSG_UDP_TIMEOUT:')
                     set_inhibit(1)
                     switch_connected = False
                     if receive_broadcasts is not None:
@@ -948,8 +957,8 @@ async def main():
 
     radio_number = config.get('radio_number', -1)
     auto_on = config.get('auto_on', False)
-    switch_host = config.get('switch_ip', 'localhost').encode()
-    switch_name = config.get_bytes('switch_name', 'switch-name')
+    switch_host = config.get('switch_ip', 'ant-switch.local').encode()
+    switch_name = config.get_bytes('switch_name', 'ant-switch')
     ap_mode = sw1.value() == 0
 
     web_port = safe_int(config.get('web_port') or DEFAULT_WEB_PORT, DEFAULT_WEB_PORT)
@@ -1013,7 +1022,7 @@ async def main():
                     if not radio_power:
                         logging.info('Attempting to auto-power-on the radio...', 'main:main')
                         await power_on()
-        blinky.toggle()
+        diag_led.toggle()
 
     config.flush()
 
