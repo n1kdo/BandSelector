@@ -398,10 +398,8 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
                 problems.append('switch_ip')
         switch_name_arg = args.get('switch_name')
         if switch_name_arg is not None:
-            # The name is matched against the controller's 64-byte hostname field in
-            # the status broadcast, so anything longer can never match (and would put
-            # every datagram in the 'foreign' bucket -> silent 'no switch' state).
-            if 0 < len(switch_name_arg) <= 64:
+            switch_name_arg = switch_name_arg.strip()
+            if is_hostname(switch_name_arg):
                 config['switch_name'] = switch_name_arg
                 switch_name = config.get_bytes('switch_name')
                 if receive_broadcasts is not None:
