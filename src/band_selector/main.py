@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.32'  # 2026-12-01
+__version__ = '0.1.33'  # 2026-12-07
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -706,8 +706,12 @@ async def msg_loop(q):
                         current_band_number = ELECRAFT_BAND_MAP[m1]
                         if len(antenna_names) > 0:  # only change bands if there are antennas.
                             await new_band(current_band_number)
-                        else:  # update the display with the band name
-                            await update_ui_page(_RADIO_DATA_PAGE, b'%s %s' % (radio_name, BANDS[current_band_number]), None)
+                        else:  # no switch status yet -- we cannot know the antenna; keep TX inhibited
+                            logging.warning('band changed but no switch status, keeping TX inhibited',
+                                            'main:msg_loop:_MSG_BAND_CHANGE')
+                            set_inhibit(1)
+                            await update_ui_page(_RADIO_DATA_PAGE,
+                                                 b'%s %s' % (radio_name, BANDS[current_band_number]), None)
                     else:
                         errmsg = b'unknown band # %d' % m1
                         logging.error(errmsg)
@@ -941,6 +945,8 @@ async def main():
     config_level = config.get('log_level')
     if config_level:
         logging.set_level(config_level)
+
+    set_inhibit(1)
 
     radio_number = config.get('radio_number', -1)
     auto_on = config.get('auto_on', False)
