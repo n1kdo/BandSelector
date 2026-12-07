@@ -102,7 +102,6 @@
     </style>
     <!--suppress JSUnusedLocalSymbols -->
     <script>
-        let auto_updates = 0;
         let update_secs = 0;
         let update_timeout = 0;
 
@@ -159,20 +158,26 @@
             }
 
             let button_secs = update_secs;
-            if (auto_updates > 0) {
-                update_timeout = setTimeout(get_status, 1000);
-                button_secs = 1;
-                auto_updates--;
-            } else {
-                if (update_secs > 0) {
-                    update_timeout = setTimeout(get_status, update_secs * 1000);
-                }
+            clearTimeout(update_timeout);
+            update_timeout = 0;
+            if (update_secs > 0) {
+                update_timeout = setTimeout(get_status, update_secs * 1000);
             }
 
             // set the radio buttons for automatic updating
             document.getElementById('refresh_radio_0').checked = (button_secs === 0);
             document.getElementById('refresh_radio_1').checked = (button_secs === 1);
             document.getElementById('refresh_radio_5').checked = (button_secs === 5);
+        }
+
+        function schedule_retry() {
+            if (update_timeout !== 0) {
+                return; // a retry is already pending
+            }
+            update_timeout = setTimeout(function () {
+                update_timeout = 0;
+                get_status();
+            }, update_secs * 1000);
         }
 
         function get_status() {
@@ -187,20 +192,20 @@
                 if (xmlHttp.readyState === 4) {
                     if (xmlHttp.status === 200) {
                         process_get_status_response(xmlHttp.responseText);
-                    } else if (update_secs > 0 || auto_updates > 0) {
+                    } else if (update_secs > 0) {
                         // non-200: keep the loop alive instead of dying silently.
-                        update_timeout = setTimeout(get_status, update_secs * 1000);
+                        schedule_retry();
                     }
                 }
             }
             xmlHttp.onerror = function () {
                 if (update_secs > 0) {
-                    update_timeout = setTimeout(get_status, update_secs * 1000);
+                    schedule_retry();
                 }
             }
             xmlHttp.ontimeout = function () {
                 if (update_secs > 0) {
-                    update_timeout = setTimeout(get_status, update_secs * 1000);
+                    schedule_retry();
                 }
             }
             xmlHttp.open("GET", "/api/status", true);
@@ -297,7 +302,7 @@
         <a href="network.html">Network</a>
         <a href="files.html">Files</a>
     </div>
-    <div class="author"><a href="https://www.n1kdo.com" target="_blank">N1KDO</a> 20260930</div>
+    <div class="author"><a href="https://www.n1kdo.com" target="_blank">N1KDO</a> 20261207</div>
 </div>
 </body>
 </html>
