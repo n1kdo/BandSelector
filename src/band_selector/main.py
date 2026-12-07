@@ -353,8 +353,6 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
         if dhcp_arg is not None:
             dhcp = safe_bool(dhcp_arg)
             if dhcp is None:
-                # uninterpretable value; do NOT silently coerce to False (that
-                # would flip the device to static IP without the operator's intent).
                 errors = True
                 problems.append('dhcp')
             else:

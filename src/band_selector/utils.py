@@ -22,7 +22,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
 """
-__version__ = '0.9.14'  # 2026-12-07
+__version__ = '0.9.16'  # 2026-12-07
 
 import ssl
 import sys
@@ -93,16 +93,13 @@ def safe_bool(value):
     if isinstance(value, bool):
         return value
     if isinstance(value, (str, bytes)):
-        # normalize to lower-case bytes so one code path handles both types
         if not isinstance(value, bytes):
             value = value.encode()
-        low = value.lower()
-        if b'false' in low:
-            return False
-        if b'true' in low:
+        stripped = value.strip(b' \t\r\n').lower()
+        if stripped == b'true':
             return True
-        # try the numeric-string form: '0' -> False, non-zero -> True
-        stripped = low.strip(b' \t\r\n')
+        if stripped == b'false':
+            return False
         try:
             n = int(stripped)
         except ValueError:
