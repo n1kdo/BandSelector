@@ -3,7 +3,7 @@
 #
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2024, 2025, 2026  J. B. Otterson N1KDO.'
-__version__ = '0.10.20'  # 2026-11-25
+__version__ = '0.10.21'  # 2026-12-08
 
 #
 # Copyright 2024, 2025, 2026 J. B. Otterson N1KDO.
@@ -437,7 +437,7 @@ class PicowNetwork:
                 self._refresh_connected()
 
                 if logging.should_log(logging.DEBUG):
-                    logging.debug('connected = %d' % self._connected, 'PicowNetwork.keepalive')
+                    logging.debug('connected' if self._connected else 'not connected', 'PicowNetwork.keepalive')
 
                 if not self._connected and not self._connecting:
                     logging.warning('Not connected...  attempting network connect...', 'PicowNetwork:keep_alive')
