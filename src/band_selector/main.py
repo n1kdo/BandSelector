@@ -344,7 +344,8 @@ async def api_config_callback(http, verb, args, reader, writer, request_headers=
                 problems.append('secret')
         hostname = args.get('hostname')
         if hostname is not None:
-            if 0 < len(hostname) <= 64:
+            hostname = hostname.strip()
+            if is_hostname(hostname):
                 config['hostname'] = hostname
             else:
                 errors = True
