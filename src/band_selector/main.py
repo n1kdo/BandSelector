@@ -56,7 +56,7 @@ from udp_messages import (calculate_broadcast_address, ReceiveBroadcasts,
                           MSG_PAYLOAD_ANTENNAS_SELECTED, MSG_PAYLOAD_ANTENNA_BANDS, MSG_PAYLOAD_RADIO_NAMES,
                           MSG_PAYLOAD_ANTENNA_NAMES, MSG_PAYLOAD_LENGTH)
 
-from utils import milliseconds, upython, safe_int, safe_bool, num_bits_set, is_ipv4, is_hostname
+from utils import milliseconds, elapsed_ms, upython, safe_int, safe_bool, num_bits_set, is_ipv4, is_hostname
 
 if upython:
     import machine
@@ -261,20 +261,20 @@ async def call_api(url, msg, q):
     try:
         resp = await asyncio.wait_for(aiohttp.request(b"GET", url), _API_RESPONSE_TIMEOUT)
     except asyncio.TimeoutError:  # as ex:
-        dt = milliseconds() - t0
+        dt = elapsed_ms(t0)
         errmsg = b'timed out on api call to "%s" after %d ms' % (url, dt)
         logging.warning(errmsg, 'main:call_api')
         msg = (msg[0], (_API_STATUS_TIMEOUT, errmsg))
         await q.put(msg)
     except Exception as ex:
-        dt = milliseconds() - t0
+        dt = elapsed_ms(t0)
         errmsg = b'failed to execute api call to "%s" after %d ms' % (url, dt)
         logging.exception(errmsg, 'main:call_api', ex)
         msg = (msg[0], (_API_STATUS_ERROR, errmsg))
         await q.put(msg)
     else:
         http_status = resp.status
-        dt = milliseconds() - t0
+        dt = elapsed_ms(t0)
         if dt >= _SLOW_API_RESPONSE_MS:
             logging.info(f'api call to {url} returned {http_status} after {dt} ms (slow)', 'main:call_api')
         elif logging.should_log(logging.DEBUG):
@@ -549,6 +549,9 @@ async def power_on():
 async def new_band(new_band_number):
     global antenna_request_tries, band_antennae, current_antenna_list_index, requested_antenna
     if new_band_number == 0:
+        # the radio reported a BCD code that maps to no valid band: keep TX
+        # inhibited so we never transmit on a band the switch is not routing.
+        set_inhibit(1)
         logging.warning('new band with invalid band number')
         return
     # a band change voids any earlier confirmation; only a fresh request followed
@@ -915,7 +918,7 @@ async def msg_loop(q):
             # log it and keep processing.  CancelledError is a BaseException
             # on MicroPython, so cancellation still propagates correctly.
             logging.exception(f'exception handling message {m0}: {e}', 'main:msg_loop', e)
-        dt = milliseconds() - t0
+        dt = elapsed_ms(t0)
         if dt > 100:
             logging.warning(f'Message {m0} handling took {dt} ms.', 'main:msg_loop')
         # elif logging.should_log(logging.DEBUG):
