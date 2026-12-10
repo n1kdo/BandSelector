@@ -989,12 +989,15 @@ async def main():
     ip_address = None
     sleep_ms = asyncio.sleep_ms
     while keep_running:
-        await sleep_ms(100)  # asyncio.sleep(1.0)
-        if ten_count == 0 and logging.should_log(logging.DEBUG):
+        await sleep_ms(100)
+        if ten_count == 5:  # do this on the opposite side of the minute from the normal 1-second tasks
+            pre_alloc = gc.mem_alloc()
+            gc.collect()
             free = gc.mem_free()
             alloc = gc.mem_alloc()
-            logging.debug(f'Memory: {alloc} allocated, {free} free ({free / (free + alloc) * 100:6.2f}% free)')
-
+            if logging.should_log(logging.DEBUG):
+                logging.debug(f'Memory: {alloc} allocated, {free} free '
+                              f'({free / (free + alloc) * 100:6.2f}% free, reclaimed={pre_alloc - alloc})')
         ten_count += 1
         if ten_count == 10:
             ten_count = 0
