@@ -3,7 +3,7 @@
 #
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2024, 2025, 2026  J. B. Otterson N1KDO.'
-__version__ = '0.10.21'  # 2026-12-08
+__version__ = '0.10.21'  # 2026-12-15
 
 #
 # Copyright 2024, 2025, 2026 J. B. Otterson N1KDO.
@@ -230,7 +230,7 @@ class PicowNetwork:
             onboard = machine.Pin('LED', machine.Pin.OUT, value=0)
             onboard.on()
             logging.debug('Connecting to WLAN...6', 'PicowNetwork:connect_to_network')
-            await sleep(0.1)
+            await sleep(10)  # warm up the radio before scanning
 
             logging.info('scanning for best signal for SSID "%s"' % self._ssid, 'PicowNetwork:connect_to_network')
             # scan ssid option is not documented.  Using it here to reduce the result set size.
@@ -253,11 +253,11 @@ class PicowNetwork:
                 if logging.should_log(logging.DEBUG):
                     logging.debug(
                         'Found SSID "%s", BSSID "%s", channel %d, RSSI %d, security %d, hidden %d' % (scan_ssid,
-                                                                                                     scan_bssid,
-                                                                                                     scan_channel,
-                                                                                                     scan_rssi,
-                                                                                                     scan_security,
-                                                                                                     scan_hidden),
+                                                                                                      scan_bssid,
+                                                                                                      scan_channel,
+                                                                                                      scan_rssi,
+                                                                                                      scan_security,
+                                                                                                      scan_hidden),
                         'PicowNetwork:connect_to_network')
                 if scan_ssid == self._ssid:
                     if scan_rssi > best_rssi:
