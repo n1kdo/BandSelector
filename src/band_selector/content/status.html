@@ -135,7 +135,11 @@
             try {
                 status_data = JSON.parse(message);
             } catch (e) {
-                alert("Invalid status data received.")
+                console.error("Band selector page: Invalid status data received.");
+                // do not let a bad response kill the polling chain
+                if (update_secs > 0) {
+                    schedule_retry();
+                }
                 return;
             }
             let lcd_lines = status_data.lcd_lines;
@@ -161,7 +165,10 @@
             clearTimeout(update_timeout);
             update_timeout = 0;
             if (update_secs > 0) {
-                update_timeout = setTimeout(get_status, update_secs * 1000);
+                update_timeout = setTimeout(function () {
+                    update_timeout = 0;
+                    get_status();
+                }, update_secs * 1000);
             }
 
             // set the radio buttons for automatic updating
@@ -172,7 +179,7 @@
 
         function schedule_retry() {
             if (update_timeout !== 0) {
-                return; // a retry is already pending
+                return; // a retry is already pending (only possible via the post-button path)
             }
             update_timeout = setTimeout(function () {
                 update_timeout = 0;
