@@ -4,7 +4,7 @@
 
 __author__ = 'J. B. Otterson'
 __copyright__ = 'Copyright 2022, 2026 J. B. Otterson N1KDO.'
-__version__ = '0.1.35'  # 2026-12-07
+__version__ = '0.1.36'  # 2026-12-15
 
 #
 # Copyright 2022, 2026 J. B. Otterson N1KDO.
@@ -69,7 +69,6 @@ if upython:
 else:
     from not_machine import machine
     picow_network: None = None
-
 
     def const(i):  # support micropython const() in cpython
         return i
@@ -831,12 +830,6 @@ async def msg_loop(q):
                     if len(m1[MSG_PAYLOAD_ANTENNA_BANDS]) == NUM_ANTENNAS:
                         antenna_bands = m1[MSG_PAYLOAD_ANTENNA_BANDS]
 
-                    # if logging.should_log(logging.DEBUG):
-                    #    logging.debug(f'radio_1_antenna: {radio_1_antenna} radio_2_antenna:{radio_2_antenna}' 'main:msg_loop:_MSG_UDP_RESPONSE')
-                    #    logging.debug(f'radio_names: {radio_names}' 'main:msg_loop:_MSG_UDP_RESPONSE')
-                    #    logging.debug(f'antenna_names: {antenna_names}', 'main:msg_loop:_MSG_UDP_RESPONSE')
-                    #    logging.debug(f'antenna_bands: {antenna_bands}', 'main:msg_loop:_MSG_UDP_RESPONSE')
-
                     if (radio_number == 1 or radio_number == 2) and radio_names is not None:
                         radio_name = radio_names[radio_number - 1]
                     else:
@@ -950,7 +943,8 @@ async def put_timer_message(msg):
 
 
 async def main():
-    global broadcast_receiver_task, config, keep_running, picow_network, radio_number, receive_broadcasts, switch_host, switch_name
+    global broadcast_receiver_task, config, keep_running, picow_network, radio_number, \
+           receive_broadcasts, switch_host, switch_name
     config_level = config.get('log_level')
     if config_level:
         logging.set_level(config_level)
