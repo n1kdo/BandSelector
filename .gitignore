@@ -1,5 +1,5 @@
 .idea/
 .venv/
 *.bak
-/images/src/
-/src/band_selector/data/config.json
+images/src/
+src/band_selector/data/config.json
