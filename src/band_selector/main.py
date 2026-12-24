@@ -951,7 +951,7 @@ async def main():
 
     set_inhibit(1)
 
-    radio_number = config.get('radio_number', -1)
+    radio_number = safe_int(config.get('radio_number', -1), -1)
     auto_on = config.get('auto_on', False)
     switch_host = config.get('switch_ip', 'ant-switch.local').encode()
     switch_name = config.get_bytes('switch_name', 'ant-switch')
